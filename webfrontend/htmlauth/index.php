@@ -2881,7 +2881,7 @@ if ($rk_pz[0] > 0) { ?>
 <!-- ================= Reiter: Logdateien ================= -->
 <div class="sm-seite<?= $rk_tab === 'tab-log' ? ' sm-active' : '' ?>" id="tab-log">
 <h2><?= rk_e(rk_t('LOG.H')) ?></h2>
-<p class="sm-hilfe"><?= rk_t('LOG.ERKLAERUNG') ?>
+<p class="sm-hilfe"><?= rk_t('LOG.ERKLAERUNG') ?>&#32;
 <span class="sm-mono"><?= rk_e($rk_p['log']) ?></span></p>
 <?php if ($rk_logzeilen) { ?>
 <div class="sm-log"><?= rk_e(implode("\n", $rk_logzeilen)) ?></div>

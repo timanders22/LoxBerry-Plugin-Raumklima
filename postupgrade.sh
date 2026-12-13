@@ -105,7 +105,7 @@ rk_inhalt() {   # $1 Datei, $2 Art: conf | geheim | verlauf
 # "<OK> Zwischengelegte Zugangsdaten wieder entfernt."
 #
 # Gemeldet wird jetzt die WIRKUNG (liegt die Datei wirklich nicht mehr da?),
-# nicht der Rueckgabewert von rm (CLAUDE.md, 2).
+# nicht der Rueckgabewert von rm (Hausregeln, 2).
 GEHEIM="$BASE/config/plugins/$PFOLDER/geheim.json"
 ZWEIT="$BASE/config/plugins/$PFOLDER.backup.geheim.json"
 if [ -f "$ZWEIT" ]; then

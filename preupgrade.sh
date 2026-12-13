@@ -161,7 +161,7 @@ done
 #
 # Rueckgabe: 0 = traegt Inhalt, 1 = traegt keinen, 2 = NICHT PRUEFBAR.
 # Bei 2 (kein php) wird nichts ueberschrieben und nichts geloescht: ein
-# Schutz faellt geschlossen aus (CLAUDE.md, 4).
+# Schutz faellt geschlossen aus (Hausregeln, 4).
 rk_inhalt() {   # $1 Datei, $2 Art: conf | geheim | verlauf
     [ -s "$1" ] || return 1
     command -v php >/dev/null 2>&1 || return 2
