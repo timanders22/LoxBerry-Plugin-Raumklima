@@ -12,6 +12,14 @@
  * Kompatibel mit PHP 7.4 und PHP 8.x (LoxBerry 3.x/4.x).
  */
 
+require_once __DIR__ . '/eingaben.php';
+eingaben_pruefen(array('pd_raum' => 1, 'pd_rf' => 1, 'pd_t' => 1, 'r_ansage' => 1, 'r_ansage_da' => 1, 'r_art' => 1,
+    'r_co2_max' => 1, 'r_einheit_rf' => 1, 'r_einheit_t' => 1, 'r_erd_t' => 1, 'r_fenster' => 1, 'r_frsi' => 1,
+    'r_haus_name' => 1, 'r_max' => 1, 'r_min' => 1, 'r_name' => 1, 'r_personen' => 1, 'r_pfad_co2' => 1, 'r_pfad_fenster' => 1,
+    'r_pfad_rf' => 1, 'r_pfad_t' => 1, 'r_pfad_zuluft' => 1, 'r_quelle' => 1, 'r_quelle_art' => 1, 'r_quelle_rf' => 1,
+    'r_ruhe_bis' => 1, 'r_ruhe_von' => 1, 'r_sonne_raum' => 1, 'r_t_soll' => 1, 'r_volumen' => 1, 'r_wasser_g' => 1,
+    'r_wrg_eta' => 1, 'tts_ziel_art' => 1, 'tts_ziel_ein' => 1, 'tts_ziel_laut' => 1, 'tts_ziel_loeschen' => 1,
+    'tts_ziel_sprache' => 1, 'tts_ziel_wo' => 1));
 error_reporting(E_ALL & ~E_DEPRECATED & ~E_NOTICE);
 
 /* Die Wurzel wird GELESEN, nicht gerechnet.
@@ -301,6 +309,7 @@ function rk_ui_abrufen()
  * deshalb der Reiter Test nach - nicht dieser Satz. */
 $rk_reiter = array(
     'settings' => 'REITER.EINSTELLUNGEN',
+    'schaubild' => 'SCHAUBILD.REITER',
     'mqtt'     => null,                    // Eigenname, wird nicht uebersetzt
     'loxone'   => 'REITER.LOXONE',
     'test'     => 'REITER.TEST',
@@ -1244,6 +1253,15 @@ if ($rk_post && isset($_POST['speichern'])) {
         ? (string) $_POST['activetab'] : 'tab-settings';
 }
 
+$rk_sb = require __DIR__ . '/schaubild_linie.php';
+$rk_sb_felder = '<input data-role="none" type="hidden" name="formtoken" value="' . rk_e(rk_formtoken()) . '"><input data-role="none" type="hidden" name="activetab" value="tab-schaubild">';
+if (!$rk_war_post) { schaubild_abruf($rk_sb, $rk_sb_felder); }
+if ($rk_post && isset($_POST['action']) && $_POST['action'] === 'schaubild') {
+    list($rk_sb_ok, $rk_sb_satz) = schaubild_absenden($rk_sb, $_POST);
+    if ($rk_sb_ok) { $rk_meldungen[] = $rk_sb_satz; } else { $rk_stoerung[] = $rk_sb_satz; }
+    $rk_tab = 'tab-schaubild';
+}
+
 /* ---------------- Jetzt abrufen ----------------
  * U11 (Durchgang 01.10.2026): "Abgerufen" nur, wenn wirklich abgerufen wurde,
  * und die Meldungen der Quellen unter "Hinweise zum Abruf" - nicht unter der
@@ -1351,7 +1369,7 @@ if ($rk_war_post && sicherung_lade_eingang($_POST) !== '' && rk_formtoken_ok()) 
     } else {
         $rk_lsp = rk_config_sperre();
         $rk_ld = rk_lade_roh();
-        $rk_lv = rk_config(false);
+        $rk_lv = rk_lade_verwendet();
         $rk_un = array();
         if ($rk_ld !== null) {
             list($rk_lneu, $rk_un) = sicherung_lade_uebernehmen_stand($rk_ld, $rk_lv, sicherung_lade_beanstandungen($rk_lb, $rk_ld, $rk_lv));
@@ -1512,7 +1530,14 @@ if ($rk_rahmen) {
     overflow: auto; margin: 8px 0; max-height: 420px; white-space: pre-wrap;
     font-family: Consolas, "Courier New", monospace; }
 .sm-knopfreihe { display: flex; flex-wrap: wrap; gap: 10px; margin: 10px 0 4px; align-items: stretch; }
-.sm-knopfreihe form { margin: 0; display: flex; }
+.sm-knopfreihe form { margin: 0; display: flex; flex-wrap: wrap; gap: 10px; max-width: 100%; }
+.sm-knopfreihe form > label, .sm-knopfreihe form > input { align-self: center; }
+@media (max-width: 640px) {
+    .sm-wrap .sm-knopfreihe .sm-btn, .sm-wrap a.sm-btn, .sm-wrap button.sm-btn { min-width: 0; max-width: 100%; box-sizing: border-box; white-space: normal; flex-shrink: 1; }
+    .sm-wrap select[data-role], .sm-wrap textarea[data-role], .sm-wrap input[data-role] { max-width: 100%; box-sizing: border-box; }
+    .sm-wrap label { white-space: normal; }
+    .sm-wrap code, .sm-wrap .sm-mono { overflow-wrap: anywhere; }
+}
 /* LoxBerry bringt jQuery Mobile mit. Das formatiert JEDES <button> mit eigenem
    Hintergrund UND eigenen Hover-Regeln. Ohne !important steht weisse Schrift
    auf hellgrauem Grund - und beim Ueberfahren weiss auf weiss. */
@@ -1671,6 +1696,8 @@ if ($rk_lage === 'kaputt') { ?>
 <div class="sm-tabs">
 	<a class="sm-tab<?= $rk_tab === 'tab-settings' ? ' sm-active' : '' ?>" data-ziel="tab-settings"
 	   href="index.php?form=settings"><?= rk_e(rk_t('REITER.EINSTELLUNGEN')) ?></a>
+	<a class="sm-tab<?= $rk_tab === 'tab-schaubild' ? ' sm-active' : '' ?>" data-ziel="tab-schaubild"
+	   href="index.php?form=schaubild"><?= rk_e(rk_t('SCHAUBILD.REITER')) ?></a>
 	<a class="sm-tab<?= $rk_tab === 'tab-mqtt' ? ' sm-active' : '' ?>" data-ziel="tab-mqtt"
 	   href="index.php?form=mqtt">MQTT</a>
 	<a class="sm-tab<?= $rk_tab === 'tab-loxone' ? ' sm-active' : '' ?>" data-ziel="tab-loxone"
@@ -2392,6 +2419,12 @@ if ($rk_x3) { ?>
 </div>
 </div>
 
+<!-- ================= Reiter: Schaubild ================= -->
+<div class="sm-seite<?= $rk_tab === 'tab-schaubild' ? ' sm-active' : '' ?>" id="tab-schaubild">
+<h2><?= rk_e(rk_t('SCHAUBILD.REITER')) ?></h2>
+<?= schaubild_reiter_html($rk_sb, $rk_sb_felder) ?>
+</div>
+
 <!-- ================= Reiter: MQTT ================= -->
 <div class="sm-seite<?= $rk_tab === 'tab-mqtt' ? ' sm-active' : '' ?>" id="tab-mqtt">
 <h2>MQTT</h2>
@@ -2922,6 +2955,7 @@ if ($rk_pz[0] > 0) { ?>
 	zeige(<?= json_encode($rk_tab) ?>);
 })();
 </script>
+<script src="beschriftung.js?v=<?= (int) @filemtime(__DIR__ . '/beschriftung.js') ?>" defer></script>
 <?php
 if ($rk_rahmen) {
     LBWeb::lbfooter();

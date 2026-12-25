@@ -35,6 +35,8 @@
  * Deshalb: Ausgabe puffern, am Ende in einem Zug hinaus - und bei einem
  * fatalen Fehler den Puffer verwerfen und mit 500 und einer Zeile
  * antworten, die Loxone von einer gesunden unterscheiden kann. */
+require_once __DIR__ . '/eingaben.php';
+eingaben_pruefen();
 error_reporting(E_ALL & ~E_DEPRECATED & ~E_NOTICE);
 @ini_set('display_errors', '0');
 
@@ -97,7 +99,7 @@ if (!empty($_GET['selftest'])) {
         header('HTTP/1.1 403 Forbidden');
         echo "SELFTEST;OK=0;ERR=KEIN_TOKEN_EINGERICHTET\n";
         rk_ep_log('selftest403', 'Selbsttest, noch kein Wortzeichen eingerichtet', 600);
-    } elseif (!hash_equals($soll, $token)) {
+    } elseif (!schaubild_band_frei(hash_equals($soll, $token))) {
         header('HTTP/1.1 403 Forbidden');
         echo "SELFTEST;OK=0;ERR=TOKEN\n";
         rk_ep_log('selftest403', 'Selbsttest abgewiesen, falsches Wortzeichen (Laenge '
@@ -109,7 +111,7 @@ if (!empty($_GET['selftest'])) {
     exit;
 }
 
-if ($soll === '' || !hash_equals($soll, $token)) {
+if ($soll === '' || !schaubild_band_frei(hash_equals($soll, $token))) {
     header('HTTP/1.1 403 Forbidden');
     echo "FEHLER;GRUND=TOKEN\n";
     rk_ep_log('403', 'abgewiesen (403), ' . ($soll === '' ? 'noch kein Wortzeichen eingerichtet'
@@ -146,6 +148,7 @@ if (!in_array($aktion, array('status', 'json', 'abrufen', 'raum'), true)) {
 }
 
 if ($aktion === 'abrufen') {
+    schaubild_band_http('aktion', array('abrufen'), array());
     /* Die Bremse: ein virtueller Ausgang hat keinen Takt. Liegt der letzte
      * Lauf weniger als RK_ABRUF_MINDESTABSTAND zurueck, wird der letzte
      * Stand geliefert - die Antwortzeile bleibt dieselbe, damit Loxone
@@ -186,7 +189,7 @@ if ($aktion === 'raum') {
      * Ziffern. Bis 0.11.13 lieferten nr[]=9 und nr=1abc beide Raum 1 (HTTP 200)
      * - ein unbrauchbarer Parameter wurde still zu einer Raumnummer. */
     $nr_roh = isset($_GET['nr']) ? $_GET['nr'] : '';
-    if (!is_string($nr_roh) || !ctype_digit($nr_roh)) {
+    if (!is_string($nr_roh) || preg_match('/^[0-9]+\z/', $nr_roh) !== 1) {
         header('HTTP/1.1 400 Bad Request');
         echo "FEHLER;GRUND=NR_UNGUELTIG\n";
         rk_ep_log('400nr', 'abgewiesen (400), Raumnummer unbrauchbar (Laenge '

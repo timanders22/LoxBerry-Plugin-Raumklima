@@ -198,7 +198,8 @@ function rk_selbstpruefung()
     /* ---- 6. Tragen ALLE Formulare das Merkmal? ----
      * Ein Formular vergisst man. Gezaehlt wird in der eigenen Datei. */
     $formulare = substr_count($q, '<form ');
-    $merkmale = substr_count($q, 'name="formtoken"');
+    preg_match_all('/<form .*?<\/form>/s', $q, $je);
+    $merkmale = count(preg_grep('/name="formtoken"/', $je[0]));
     if ($formulare === 0) {
         $add('PRUEF.FORMULAR', 0, rk_t('PRUEFTEXT.FORM_KEINE'));
     } else {
@@ -334,6 +335,15 @@ function rk_selbstpruefung()
     /* ---- 16. Gespeicherte Namen unter haus/ (0.11.44): ein ungueltiger bleibt stehen, wird nicht benutzt, hier rot ---- */
     list($rk_hn, $rk_hnt) = rk_pruefe_haus_namen($cfg);
     $add('PRUEF.HAUS_NAMEN', $rk_hn, $rk_hnt);
+    $rk_zm = rk_miniserver_gewaehlt($cfg);
+    if ($rk_zm) {
+        list($rk_zs, $rk_zt) = mstls_pruefzeile($rk_zm['adresse'], $rk_zm['port'], !empty($rk_zm['https']), true,
+            function ($k) { return rk_t($k === 'MSTLS.P_STRENG' ? 'MELD.TLS_MINISERVER' : $k); });
+        $add('MSTLS.PRUEF', $rk_zs < 0 ? 2 : $rk_zs, $rk_zt);
+    }
+    /* ---- Schaubild ---- */
+    list($rk_sbz, $rk_sbt) = schaubild_pruefzeile(require __DIR__ . '/schaubild_linie.php');
+    $add('SCHAUBILD.REITER', $rk_sbz, $rk_sbt);
     /* ---- 17. Lade-Beanstandungen (0.11.45; Regeln/05, Sicherungsmodul 1.3.0): rot, solange ein gespeicherter Wert beim
      * Laden nicht so gilt, wie er gespeichert ist ---- */
     $rk_lb = rk_lade_b(false);

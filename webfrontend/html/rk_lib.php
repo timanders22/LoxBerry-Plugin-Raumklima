@@ -51,7 +51,9 @@ require_once __DIR__ . '/meldung.php';     // Statusmeldungen an SignalBot (seit
  * sichern" und "Einstellungen zurueckspielen" verhalten sich in allen Plugins des Hauses gleich. Liegt neben
  * dieser Datei und schuetzt sich selbst gegen doppeltes Laden. */
 require_once __DIR__ . '/sicherung.php';
+require_once __DIR__ . '/schaubild.php';
 require_once __DIR__ . '/haus_bereiche.php';     // gemeinsame Bereiche unter haus/ (seit 0.11.45, Regeln/07)
+require_once __DIR__ . '/ms_tls.php';
 
 /** Wie viele Raeume die Oberflaeche fuehrt. */
 define('RK_RAEUME', 12);
@@ -507,6 +509,7 @@ function rk_vorgaben()
         'aussen_haus_name'   => '',
         'sonne_ein'          => 0,
         'haus_raumklima_ein' => 0,
+        'schaubild'          => schaubild_vorgaben(),
     );
 }
 
@@ -734,7 +737,7 @@ function rk_regel_pruefen($r, $wert)
             $regeln_r = rk_raum_regeln();
             $out = array();
             foreach ($wert as $i => $r2) {
-                if (!is_int($i) && !ctype_digit((string) $i)) {
+                if (!is_int($i) && preg_match('/^[0-9]+\z/', (string) $i) !== 1) {
                     return array(null, 'FEHLER.RAEUME');
                 }
                 $i = (int) $i;
@@ -1425,12 +1428,20 @@ function rk_lade_b($maskiert = true)
     return $b;
 }
 
+/** Der verwendete Stand mit dem Sprachblock, wie er im Betrieb gilt (ein ungueltiger als 'aus'). */
+function rk_lade_verwendet($cfg = null)
+{
+    if (!is_array($cfg)) { $cfg = rk_config(false); }
+    if (is_array($cfg) && array_key_exists('tts', $cfg)) { $cfg['tts'] = rk_tts($cfg); }
+    return $cfg;
+}
+
 /** Die Lade-Beanstandungen: rohe Dateiwerte gegen den verwendeten Stand ($cfg, sonst rk_config(false)). */
 function rk_lade_beanstandungen($cfg = null, $maskiert = true)
 {
     $d = rk_lade_roh();
     if ($d === null) { return array(); }
-    return sicherung_lade_beanstandungen(rk_lade_b($maskiert), $d, is_array($cfg) ? $cfg : rk_config(false));
+    return sicherung_lade_beanstandungen(rk_lade_b($maskiert), $d, rk_lade_verwendet($cfg));
 }
 
 /** Vor dem Schreiben: jedes beanstandete Feld, das $cfg nicht geaendert hat, bekommt seinen Dateiwert zurueck. */
@@ -1438,7 +1449,7 @@ function rk_lade_behalten(array $cfg)
 {
     $d = rk_lade_roh();
     if ($d === null) { return $cfg; }
-    $v = rk_config(false);
+    $v = rk_lade_verwendet();
     list($cfg, ) = sicherung_lade_behalten($cfg, $d, $v, sicherung_lade_beanstandungen(rk_lade_b(false), $d, $v));
     return $cfg;
 }
@@ -1912,7 +1923,7 @@ function rk_holen($url, $mit_zugang = false)
     /* 0.11.33: zeigt die Quelle per https auf einen Miniserver aus der LoxBerry-Einstellung, wird gegen den
      * Loxone-Namen geprueft (rk_ms_tls_ziel); jede andere Adresse wie bisher gegen ihren eigenen Namen. */
     $tls = rk_ms_tls_ziel($url);
-    if (is_array($tls) && count($tls) === 1) { return array(null, 'TLS_MINISERVER'); }
+    if ($tls !== null && $tls['fehler'] !== '') { return array(null, $tls['fehler'] === 'streng' ? 'TLS_MINISERVER' : 'NICHT_ERREICHBAR'); }
 
     /* Ohne Fassungsnummer: eine Zahl an dieser Stelle wird beim naechsten
      * Release vergessen und widerspricht dann der plugin.cfg. */
@@ -1950,8 +1961,8 @@ function rk_holen($url, $mit_zugang = false)
             $zeit = max(2, min($zeit, (int) $rest));
             $verb = max(1, min($verb, $zeit));
         }
-        $ch = curl_init(is_array($tls) ? $tls[0] : $url);
-        if (is_array($tls)) { curl_setopt($ch, CURLOPT_RESOLVE, array($tls[1])); }
+        $ch = curl_init($tls !== null ? $tls['url'] : $url);
+        if ($tls !== null) { curl_setopt_array($ch, $tls['curl']); }
         curl_setopt($ch, CURLOPT_HTTPHEADER, $kopf);
         curl_setopt($ch, CURLOPT_TIMEOUT, $zeit);
         curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, $verb);
@@ -1992,7 +2003,7 @@ function rk_holen($url, $mit_zugang = false)
             'timeout' => (rk_frist() > 0 ? max(2, min(12, (int) $rest)) : 12),
             'header' => implode("\r\n", $kopf), 'ignore_errors' => true,
             'follow_location' => 0, 'max_redirects' => 1));
-        if (is_array($tls)) { $ctx_opt['ssl'] = array('peer_name' => $tls[2], 'verify_peer' => true, 'verify_peer_name' => true); }
+        if ($tls !== null) { $ctx_opt['ssl'] = $tls['ssl']; }
         $ctx = stream_context_create($ctx_opt);
         /* Dieselbe Obergrenze wie im curl-Zweig - sonst haengt es davon ab,
          * ob php-curl geladen ist, ob eine Quelle den Lauf umbringen kann.
@@ -2184,94 +2195,27 @@ function rk_ms_url($ms, $pfad)
          . ltrim((string) $pfad, '/');
 }
 
-/* ------------------------------------------------------------------
- * HTTPS zum Miniserver: Zertifikat MIT Pruefung, ueber den Loxone-Namen.
- *
- * Gemessen am 10.11.2026 an dieser Anlage (Preferhttps=1): curl gegen
- * https://<IP>:<Porthttps> endet mit Fehler 60 - das Zertifikat des
- * Miniservers lautet auf *.<Seriennummer>.dyndns.loxonecloud.com
- * (Let's Encrypt), nicht auf die IP. Bis 0.11.32 scheiterte deshalb jede
- * Suche im Assistenten. LoxBerry selbst schaltet die Pruefung dafuer ab
- * (loxberry_io.php, CURLOPT_SSL_VERIFYPEER false).
- *
- * Hier bleibt sie an: Der Name <IP mit Strichen>.<Seriennummer>.dyndns.
- * loxonecloud.com wird fest auf die IP gelegt (CURLOPT_RESOLVE bzw.
- * peer_name), und das Zertifikat wird gegen diesen Namen geprueft -
- * gemessen: Pruefergebnis 0, keine Abfrage im Internet. Die Seriennummer
- * steht in keiner LoxBerry-Einstellung; sie wird aus dem Zertifikat
- * gelesen, mit einer Verbindung OHNE Zugangsdaten. Angenommen wird nur die
- * Form *.<12 Hexziffern>.dyndns.loxonecloud.com - ein Zertifikat dafuer
- * bekommt nur Loxone. Laesst sich der Name nicht bestimmen, scheitert der
- * Aufruf mit Meldung; still ungeprueft wird nicht.
- * ------------------------------------------------------------------ */
-function rk_ms_tls_name($ip, $port)
-{
-    static $merk = array();
-    $schl = $ip . ':' . (int) $port;
-    if (isset($merk[$schl])) { return $merk[$schl]; }
-    $cn = '';
-    if (function_exists('curl_init') && defined('CURLOPT_CERTINFO')) {
-        $ch = curl_init('https://' . $ip . ':' . (int) $port . '/');
-        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-        curl_setopt($ch, CURLOPT_NOBODY, true);
-        curl_setopt($ch, CURLOPT_CERTINFO, true);
-        curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);   // nur lesen, KEINE Zugangsdaten
-        curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 0);
-        curl_setopt($ch, CURLOPT_TIMEOUT, 6);
-        curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 4);
-        curl_exec($ch);
-        $info = curl_getinfo($ch, CURLINFO_CERTINFO);
-        if (PHP_VERSION_ID < 80000) { curl_close($ch); }
-        if (is_array($info) && isset($info[0]['Subject']) && is_string($info[0]['Subject'])
-            && preg_match('/CN\s*=\s*([^,\/\s]+)/', $info[0]['Subject'], $m)) {
-            $cn = $m[1];
-        }
-    } elseif (function_exists('openssl_x509_parse')) {
-        $ctx = stream_context_create(array('ssl' => array('capture_peer_cert' => true,
-            'verify_peer' => false, 'verify_peer_name' => false)));
-        $s = @stream_socket_client('ssl://' . $ip . ':' . (int) $port, $en, $es, 6,
-                                   STREAM_CLIENT_CONNECT, $ctx);
-        if ($s) {
-            $p = stream_context_get_params($s);
-            @fclose($s);
-            $z = isset($p['options']['ssl']['peer_certificate']) ? $p['options']['ssl']['peer_certificate'] : null;
-            $x = $z ? @openssl_x509_parse($z) : false;
-            if (is_array($x) && isset($x['subject']['CN']) && is_string($x['subject']['CN'])) {
-                $cn = $x['subject']['CN'];
-            }
-        }
-    }
-    $name = '';
-    if (preg_match('/^\*\.([0-9a-f]{12})\.dyndns\.loxonecloud\.com$/i', $cn, $m)) {
-        $name = str_replace('.', '-', $ip) . '.' . strtolower($m[1]) . '.dyndns.loxonecloud.com';
-    }
-    $merk[$schl] = $name;
-    return $name;
-}
-
 /**
- * Braucht diese Adresse den Loxone-Namen? Ja, wenn sie https:// auf die
- * IPv4-Adresse eines Miniservers aus der LoxBerry-Einstellung zeigt.
- * Rueckgabe: null = nichts zu tun; array('fehler') = Name nicht bestimmbar;
- * array(url, resolve, peer_name) sonst. Jede andere Adresse bleibt, wie
- * sie ist, mit voller Pruefung gegen ihren eigenen Namen.
+ * https auf die IPv4-Adresse eines Miniservers aus der LoxBerry-Einstellung geht ueber mstls_weg(), hier immer streng:
+ * ungeprueft wird nicht verbunden. Rueckgabe: null = nichts zu tun, sonst das Ergebnis von mstls_weg(). Jede andere
+ * Adresse wird wie bisher gegen ihren eigenen Namen geprueft.
  */
 function rk_ms_tls_ziel($url)
 {
-    if (!preg_match('#^https://(\d{1,3}(?:\.\d{1,3}){3})(?::(\d+))?(/.*)?$#i', (string) $url, $m)) {
+    static $stumm = array();
+    if (!preg_match('#^https://(\d{1,3}(?:\.\d{1,3}){3})(?::(\d+))?(/.*)?\z#i', (string) $url, $m)) {
         return null;
     }
-    $ip = $m[1];
-    $port = isset($m[2]) && $m[2] !== '' ? (int) $m[2] : 443;
     $ist_ms = false;
     foreach (rk_miniserver() as $ms) {
-        if ((string) $ms['adresse'] === $ip) { $ist_ms = true; break; }
+        if ((string) $ms['adresse'] === $m[1]) { $ist_ms = true; break; }
     }
     if (!$ist_ms) { return null; }
-    $name = rk_ms_tls_name($ip, $port);
-    if ($name === '') { return array('fehler'); }
-    $rest = isset($m[3]) ? $m[3] : '/';
-    return array('https://' . $name . ':' . $port . $rest, $name . ':' . $port . ':' . $ip, $name);
+    $schl = $m[1] . ':' . (isset($m[2]) ? $m[2] : '');
+    if (isset($stumm[$schl])) { return $stumm[$schl]; }
+    $weg = mstls_weg($url, true, 4);
+    if ($weg['fehler'] === 'keine') { $stumm[$schl] = $weg; }
+    return $weg;
 }
 
 /**
@@ -2286,15 +2230,15 @@ function rk_ms_holen($ms, $pfad, $zeit = 12)
     $url = rk_ms_url($ms, $pfad);
     /* 0.11.33: HTTPS zum Miniserver ueber den Loxone-Namen, mit Pruefung (rk_ms_tls_ziel). */
     $tls = rk_ms_tls_ziel($url);
-    if (is_array($tls) && count($tls) === 1) { return array(0, '', rk_t('TEST.E_TLS_MINISERVER')); }
+    if ($tls !== null && $tls['fehler'] !== '') { return array(0, '', rk_t($tls['fehler'] === 'streng' ? 'TEST.E_TLS_MINISERVER' : 'TEST.E_KEINE_ANTWORT')); }
     $kopf = array('Accept: application/json', 'User-Agent: LoxBerry-Raumklima');
     if ($ms['user'] !== '') {
         $kopf[] = 'Authorization: Basic '
                 . base64_encode($ms['user'] . ':' . $ms['pass']);
     }
     if (function_exists('curl_init')) {
-        $ch = curl_init(is_array($tls) ? $tls[0] : $url);
-        if (is_array($tls)) { curl_setopt($ch, CURLOPT_RESOLVE, array($tls[1])); }
+        $ch = curl_init($tls !== null ? $tls['url'] : $url);
+        if ($tls !== null) { curl_setopt_array($ch, $tls['curl']); }
         curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
         curl_setopt($ch, CURLOPT_HTTPHEADER, $kopf);
         curl_setopt($ch, CURLOPT_TIMEOUT, (int) $zeit);
@@ -2311,7 +2255,7 @@ function rk_ms_holen($ms, $pfad, $zeit = 12)
     $ctx_opt = array('http' => array(
         'timeout' => (int) $zeit, 'header' => implode("\r\n", $kopf),
         'ignore_errors' => true, 'follow_location' => 0, 'max_redirects' => 1));
-    if (is_array($tls)) { $ctx_opt['ssl'] = array('peer_name' => $tls[2], 'verify_peer' => true, 'verify_peer_name' => true); }
+    if ($tls !== null) { $ctx_opt['ssl'] = $tls['ssl']; }
     $ctx = stream_context_create($ctx_opt);
     /* Bauart A (Durchgang 01.10.2026, C5): wie in rk_holen(). */
     $fp = @fopen($url, 'rb', false, $ctx);
@@ -4973,8 +4917,8 @@ function rk_ansage_senden($jetzt = null)
 function rk_tts($c = null)
 {
     if ($c === null) { $c = rk_config(); }
-    list($t) = ansage_vervollstaendigen(isset($c['tts']) && is_array($c['tts']) ? $c['tts'] : array(), 'aus');
-    return $t;
+    list($t) = ansage_unbekannte_verwerfen(isset($c['tts']) && is_array($c['tts']) ? $c['tts'] : array());
+    return ansage_block_oder_aus($t, rk_ansage_modi());
 }
 
 /** Ist die Sprachausgabe eingeschaltet? */
@@ -5034,13 +4978,6 @@ function rk_ansage_ruhe_grund($von, $bis)
     if ($von === '' && $bis === '') { return ''; }
     if ($von === '' || $bis === '' || $von === $bis) { return 'FEHLER.ANSAGE_RUHE'; }
     return '';
-}
-
-/** Liegt $jetzt in der Ruhezeit der Ansagen? (rk_ruhe_aktiv(): -1 keine, 0 nein, 1 ja) */
-function rk_ansage_ruhe_jetzt($cfg, $jetzt)
-{
-    return rk_ruhe_aktiv(isset($cfg['ansage_ruhe_von']) ? $cfg['ansage_ruhe_von'] : '',
-                         isset($cfg['ansage_ruhe_bis']) ? $cfg['ansage_ruhe_bis'] : '', $jetzt) === 1;
 }
 
 /**
@@ -7581,6 +7518,7 @@ function rk_sicherung_beschreibung($mit_zugang = false)
                          return ansage_wert_pruefen(ansage_sicherung_bereinigen($w), $g, rk_ansage_modi());
                      }),
         'meldung' => meld_sicherung_knoten(rk_meld_anlaesse(), rk_meld_k()),     // 0.11.45
+        'schaubild' => schaubild_sicherung_knoten(array('t' => 'rk_t')),
         'ansage_regeln' => sicherung_block(array_keys(ansage_regeln_vorgaben()))
                  + array(
                      'pruefen' => function ($w) {

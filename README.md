@@ -3,9 +3,22 @@
 Taupunkt, absolute Feuchte, Schimmelrisiko und eine Lüftungsempfehlung **mit
 Uhrzeit** — für beliebig viele Räume und beliebige Sensor-Hardware.
 
-Version 0.11.47 · benötigt LoxBerry ab 3.0.0 · reines PHP (7.4 und 8.x)
+Version 0.11.48 · benötigt LoxBerry ab 3.0.0 · reines PHP (7.4 und 8.x)
 
 ---
+
+## Neu in 0.11.48
+
+- **Berichtigt – ungültige Angaben zur Sprachausgabe:** Steht in der Konfigurationsdatei ein ungültiger Wert (etwa der Port 0 nach einer Bearbeitung von Hand), gilt die Ansage als ausgeschaltet. Bisher arbeitete das Plugin mit dem ungültigen Wert weiter. Der gelbe Kasten über den Reitern nennt das Feld und den Stand, der wirklich gilt.
+- **Berichtigt – Entfernen eines anderen Plugins:** LoxBerry ruft beim Entfernen eines Plugins auch die Entfernungsskripte der Plugins auf, deren Name gleich beginnt. Dieses Plugin prüft jetzt, ob es selbst gemeint ist, und tut sonst nichts.
+- Das Entfernungsskript erkennt das LoxBerry-Verzeichnis nur noch an, wenn darin `config/system/general.json` liegt.
+- **Zertifikat des Miniservers:** Bei einer verschlüsselten Verbindung prüft das Plugin das Zertifikat des Miniservers weiterhin immer, jetzt mit demselben Modul wie die übrigen Plugins. Der Reiter *Test* zeigt das Ergebnis und bis wann das Zertifikat gilt. Antwortet der Miniserver gar nicht, steht das jetzt so da; bisher hieß es auch dann, der Name des Zertifikats lasse sich nicht bestimmen.
+- Eingaben, die nur aus Ziffern bestehen dürfen, werden ohne die PHP-Erweiterung `ctype` geprüft.
+- **Neu – Reiter „Schaubild“:** Er zeigt die wichtigsten Werte als Bild, hell und dunkel und auch auf dem Telefon. Lässt sich dort etwas schalten, ist das ab Werk aus; bis dahin zeigt ein Probelauf, was gesendet würde. Darunter stehen die letzten 20 Befehle mit Quelle und Ergebnis.
+- Beschriftungen sind mit ihrem Eingabefeld verbunden: Ein Klick auf den Text setzt den Cursor in das Feld, und ein Vorleseprogramm nennt es.
+- Kommt ein Eingabewert als Liste statt als Text, antwortet das Plugin mit „400“ und einer Erklärung statt mit einer PHP-Meldung.
+- Reiter *Test*: Ist ein Eintrag der Sprachausgabe ungültig, nennt die Prüfzeile ihn samt Grund. Bisher stand dort nur, dass die Ansage aus ist.
+- **Berichtigt:** Im Reiter *Test* war die Zeile zum Schutzmerkmal der Formulare rot, obwohl jedes Formular eines trägt. Gezählt wird jetzt je Formular statt über die ganze Seite.
 
 ## Neu in 0.11.47
 

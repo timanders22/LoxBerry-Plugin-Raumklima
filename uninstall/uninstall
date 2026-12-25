@@ -58,6 +58,12 @@ case "$3" in
         fi ;;
 esac
 
+# plugininstall.pl ruft beim Entfernen jedes data/system/uninstall/<name>* auf; $2 ist der Name des entfernten Plugins.
+if [ -n "$2" ] && [ "$2" != "raumklima" ]; then
+    echo "<INFO> Deinstallation von '$2' - dieses Skript gehoert zu 'raumklima' und tut nichts."
+    exit 0
+fi
+
 ARGV3=$3
 ARGV5=$5
 PFOLDER="${ARGV3:-raumklima}"
@@ -67,7 +73,7 @@ case "$PFOLDER" in
     ''|.|..|*/*|system) echo "<WARNING> Unbrauchbarer Ordnername '$PFOLDER' - nichts geloescht."; exit 1 ;;
 esac
 BASE="${ARGV5:-$LBHOMEDIR}"
-if [ -z "$BASE" ] || [ ! -d "$BASE/config/plugins" ]; then
+if [ -z "$BASE" ] || [ ! -d "$BASE/config/plugins" ] || [ ! -f "$BASE/config/system/general.json" ]; then
     SELF=$(cd "$(dirname "$0")" && pwd)
     # config/system ist das unterscheidende Merkmal, nicht config/plugins.
     # Auf einem Rechner, auf dem Pruefstaende ohne LBHOMEDIR gelaufen
@@ -81,7 +87,7 @@ if [ -z "$BASE" ] || [ ! -d "$BASE/config/plugins" ]; then
         fi
     done
 fi
-if [ -z "$BASE" ] || [ ! -d "$BASE/config/plugins" ]; then
+if [ -z "$BASE" ] || [ ! -d "$BASE/config/plugins" ] || [ ! -f "$BASE/config/system/general.json" ]; then
     echo "<WARNING> Die LoxBerry-Wurzel liess sich nicht bestimmen."
     echo "<WARNING> Es wurde NICHTS geloescht. Bitte von Hand entfernen:"
     echo "<WARNING>   config/plugins/raumklima.backup*.json"
