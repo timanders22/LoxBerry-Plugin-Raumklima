@@ -46,7 +46,8 @@ case "$3" in
     ''|.|..|*/*) ;;
     *)  if [ -n "$5" ] && [ -d "$5/data/plugins" ] && [ -f "$5/config/system/general.json" ]; then
             for UPGD_R in "$5/data/plugins/$3.upgrade_daten" "$5/data/plugins/$3.upgrade_daten.neu" \
-                          "$5/data/plugins/$3.upgrade_daten.alt"; do
+                          "$5/data/plugins/$3.upgrade_daten.alt" "$5/data/plugins/$3.upgrade_anfang" \
+                          "$5/data/plugins/$3.upgrade_anfang.neu"; do
                 [ -e "$UPGD_R" ] || [ -L "$UPGD_R" ] || continue
                 rm -rf "$UPGD_R"
                 if [ -e "$UPGD_R" ] || [ -L "$UPGD_R" ]; then
@@ -147,6 +148,7 @@ for F in \
     "$BASE/config/plugins/$PFOLDER.backup.raumklima.json" \
     "$BASE/config/plugins/$PFOLDER.backup.verlauf.json" \
     "$BASE/config/plugins/$PFOLDER/geheim.json" \
+    "$BASE/config/plugins/$PFOLDER/geheim.json.kaputt" \
     "$BASE/data/plugins/$PFOLDER.upgrade_laeuft"
 do
     if [ -e "$F" ]; then

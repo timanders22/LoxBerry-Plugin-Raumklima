@@ -3,9 +3,18 @@
 Taupunkt, absolute Feuchte, Schimmelrisiko und eine Lüftungsempfehlung **mit
 Uhrzeit** — für beliebig viele Räume und beliebige Sensor-Hardware.
 
-Version 0.11.48 · benötigt LoxBerry ab 3.0.0 · reines PHP (7.4 und 8.x)
+Version 0.11.49 · benötigt LoxBerry ab 3.0.0 · reines PHP (7.4 und 8.x)
 
 ---
+
+## Neu in 0.11.49
+
+- **Neu – Zustand im Healthcheck des LoxBerry:** Das Plugin meldet dem LoxBerry selbst, ob es arbeitet. Geprüft wird: ob der Lauf im Hintergrund arbeitet, wie alt die letzten Werte sind, welche Räume keine Werte mehr liefern, ob Außenwerte da sind und ob in den Einstellungen etwas fehlt. Zu sehen ist das in LoxBerry unter *Healthcheck*.
+- Fehlt in der `general.json` die Angabe, ob das MQTT-Gateway von selbst startet (LoxBerry 3.0), gilt es jetzt wie bei LoxBerry selbst als eingeschaltet. Bisher meldete das Plugin dort zu Unrecht, das Gateway sei aus.
+- Sind die gespeicherten Einstellungen beschädigt, holt das Plugin sie jetzt aus der Zweitschrift zurück; bisher galten bis zum Eingreifen die Vorgabewerte. Dasselbe gilt für die Zugangsdaten der Sensorquelle, wenn sie nach einem misslungenen Update fehlen.
+- Werden die Zugangsdaten gelöscht, verschwindet auch eine Zweitschrift, die ein misslungenes Update hinterlassen hat.
+- Wird eine abgebrochene Aktualisierung wiederholt, etwa nach einem Stromausfall, kommen Einstellungen und Daten auf den Stand davor zurück.
+- Springt die Uhr des LoxBerry während einer Aktualisierung zurück, ruht der Hintergrundlauf trotzdem bis zu ihrem Ende. Bisher konnte er mitten in der Aktualisierung anlaufen.
 
 ## Neu in 0.11.48
 

@@ -77,6 +77,7 @@ if ($rk_p['home'] !== '' && is_file($rk_p['home'] . '/libs/phplib/loxberry_syste
     require_once $rk_p['home'] . '/libs/phplib/loxberry_system.php';
     require_once $rk_p['home'] . '/libs/phplib/loxberry_web.php';
 }
+rk_geheim_heilen();
 
 if (!function_exists('rk_e')) {
     function rk_e($s) { return htmlspecialchars((string) $s, ENT_QUOTES, 'UTF-8'); }
@@ -1231,7 +1232,7 @@ if ($rk_post && isset($_POST['speichern'])) {
         rk_log('Speichern beanstandet (' . count($rk_falsch) . ' Feld(er)) - es wurde nichts gespeichert.');
     } else {
         $rk_g_gut = true;
-        if ($rk_hat_einst && $rk_g_neu !== rk_geheim()) {
+        if ($rk_hat_einst && ($rk_g_neu !== rk_geheim() || !empty($_POST['zug_loeschen']) || rk_geheim_lage() < 0)) {
             /* Den Rueckgabewert ansehen (seit 0.11.2): scheitert das Schreiben,
              * wird auch die Konfiguration nicht geschrieben. */
             $rk_g_gut = rk_geheim_speichern($rk_g_neu);

@@ -10,6 +10,11 @@
 # Was hier bleibt: das zwischengespeicherte Abbild verwerfen. Aendert sich
 # der Aufbau von stand.json zwischen zwei Fassungen, zeigte die Oberflaeche
 # sonst bis zum naechsten Abruf alte Felder.
+# [upgrade_daten] Argumente des Installers festhalten und den Baustein laden; am Ende raeumt er den Stand
+# [upgrade_daten] fuer den Abbruchfall ab.
+UPGD_ORDNER="$3"; UPGD_WURZEL="$5"
+[ -f "$(dirname "$0")/upgrade_daten.sh" ] && . "$(dirname "$0")/upgrade_daten.sh"
+
 ARGV3=$3
 ARGV5=$5
 PFOLDER="${ARGV3:-raumklima}"
@@ -125,8 +130,9 @@ if [ -f "$ZWEIT" ]; then
     1)
         echo "<WARNING> geheim.json fehlt nach dem Update oder traegt keine"
         echo "<WARNING> Zugangsdaten mehr. Die Zweitschrift bleibt deshalb"
-        echo "<WARNING> unter $ZWEIT liegen - bitte von Hand nach"
-        echo "<WARNING> $GEHEIM kopieren und die Zweitschrift danach loeschen."
+        echo "<WARNING> unter $ZWEIT liegen. Fehlt"
+        echo "<WARNING> geheim.json oder ist sie beschaedigt, holt das Oeffnen der"
+        echo "<WARNING> Seite des Plugins die Zugangsdaten daraus zurueck."
         ;;
     *)
         echo "<WARNING> Der Inhalt von $GEHEIM liess sich nicht pruefen (fehlt php?)."
@@ -139,4 +145,6 @@ if [ -f "$ZWEIT" ]; then
 fi
 
 echo "<OK> postupgrade abgeschlossen - beim naechsten Lauf wird frisch geholt."
+# [upgrade_daten] Alles ist zurueckgespielt: den Stand fuer den Abbruchfall abraeumen.
+if command -v upgrade_daten_fertig >/dev/null 2>&1; then upgrade_daten_fertig "$UPGD_ORDNER" "$UPGD_WURZEL"; fi
 exit 0

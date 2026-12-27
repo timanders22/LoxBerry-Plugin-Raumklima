@@ -54,6 +54,7 @@ require_once __DIR__ . '/sicherung.php';
 require_once __DIR__ . '/schaubild.php';
 require_once __DIR__ . '/haus_bereiche.php';     // gemeinsame Bereiche unter haus/ (seit 0.11.45, Regeln/07)
 require_once __DIR__ . '/ms_tls.php';
+require_once __DIR__ . '/gesund.php';
 
 /** Wie viele Raeume die Oberflaeche fuehrt. */
 define('RK_RAEUME', 12);
@@ -277,6 +278,7 @@ function rk_paths()
             'configdir' => $home . '/config/plugins/' . $dir,
             'config'    => $home . '/config/plugins/' . $dir . '/raumklima.json',
             'geheim'    => $home . '/config/plugins/' . $dir . '/geheim.json',
+            'sicherung_geheim' => $home . '/config/plugins/' . $dir . '.backup.geheim.json',
             'sicherung' => $home . '/config/plugins/' . $dir . '.backup.json',
             'datadir'   => $home . '/data/plugins/' . $dir,
             'logdir'    => $home . '/log/plugins/' . $dir,
@@ -293,6 +295,7 @@ function rk_paths()
             'configdir' => $basis . '/config',
             'config'    => $basis . '/config/raumklima.json',
             'geheim'    => $basis . '/config/geheim.json',
+            'sicherung_geheim' => $basis . '/config/raumklima.backup.geheim.json',
             'sicherung' => $basis . '/config/raumklima.backup.json',
             'datadir'   => $basis . '/data',
             'logdir'    => $basis . '/log',
@@ -898,6 +901,12 @@ function rk_json_schreiben($pfad, $daten, $rechte = null)
     }
     $json = json_encode($daten, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
     if ($json === false) { return false; }
+    return rk_datei_schreiben($pfad, $json, $rechte);
+}
+
+/** Den Wortlaut unteilbar ablegen; der Ordner besteht. */
+function rk_datei_schreiben($pfad, $json, $rechte = null)
+{
     $tmp = $pfad . '.tmp.' . getmypid();
     /* Die Rechte gehoeren an das ANLEGEN. Zwischen fopen() und chmod()
      * laege die Nebendatei sonst mit 0666 & ~umask da - bei geheim.json
@@ -953,6 +962,25 @@ function rk_config_lage_anfang($merken = null)
     return $erste !== null ? $erste : rk_config_lage();
 }
 
+/** Nur lesen (Healthcheck, Endpunkt): dann wird nichts geheilt. */
+function rk_nur_lesen($setzen = null)
+{
+    static $an = false;
+    if ($setzen !== null) { $an = (bool) $setzen; }
+    return $an;
+}
+
+/** Eine beschaedigte raumklima.json als .kaputt.<Tag> danebenlegen, eine Kopie je Tag; Rueckgabe: ihr Name, '' bei fehlender oder leerer Datei. */
+function rk_config_beiseite()
+{
+    $datei = rk_paths()['config'];
+    $roh = is_file($datei) ? trim((string) @file_get_contents($datei), " \t\r\n") : '';
+    if (in_array($roh, array('', '{}', '[]'), true)) { return ''; }
+    $ziel = $datei . '.kaputt.' . date('Ymd');
+    if (!is_file($ziel)) { @copy($datei, $ziel); @chmod($ziel, 0600); }
+    return basename($ziel);
+}
+
 /**
  * Die Konfiguration lesen.
  *
@@ -991,47 +1019,27 @@ function rk_config_lage_anfang($merken = null)
  *
  *    Nach EINEM Seitenaufruf ohne Knopfdruck waren Raeume, Quellen und
  *    Aktionstoken weg, ohne Rueckweg und ohne ein Wort. Jetzt wird die
- *    kaputte Datei beiseitegelegt, die Zweitschrift NICHT angefasst und der
- *    Zustand gemeldet.
+ *    kaputte Datei beiseitegelegt und die Zweitschrift zurueckgeholt; ohne
+ *    brauchbare Zweitschrift wird nur gemeldet.
  */
 function rk_config($heilen = true)
 {
+    $heilen = $heilen && !rk_nur_lesen();
     $p = rk_paths();
     list($daten, $lage) = rk_json_lage($p['config']);
+    list($zdaten, $zlage) = $lage === 'ok' && $daten !== array() ? array(array(), '') : rk_json_lage($p['sicherung']);
+    $zgut = $zlage === 'ok' && $zdaten !== array();
 
-    if ($lage === 'kaputt') {
+    if ($lage === 'kaputt' && !$zgut) {
         rk_config_lage('kaputt');
         if ($heilen) {
-            /* Beiseitelegen, nicht ueberschreiben - und die Zweitschrift
-             * bleibt unberuehrt, sie ist der einzige Rueckweg. */
-            /* ------------------------------------------------------------
-             * EINE Kopie je Tag, nicht je Sekunde.
-             *
-             * Der Name trug bis 0.11.1 `date('Ymd_His')` und wechselte damit
-             * jede Sekunde; das `is_file()` davor konnte nie greifen.
-             * Gebremst war nur der Protokolleintrag (900 s), das `copy()`
-             * nicht. Gemessen am 30.08.2026: drei Aufrufe in drei Sekunden
-             * ergaben drei Kopien. Solange raumklima.json unlesbar ist, legt
-             * jeder Cron-Lauf eine weitere an - 288 Dateien je Tag, jede mit
-             * Raumnamen und Heimnetzadressen, unbegrenzt.
-             *
-             * Der Tag im Namen reicht: was beiseitegelegt werden soll, ist
-             * der kaputte Stand, und der aendert sich nicht dadurch, dass
-             * man ihn oefter kopiert. Wird die Datei am selben Tag erneut
-             * kaputt geschrieben, bleibt die erste Kopie - sie ist die
-             * aeltere und damit die naeher am letzten guten Stand.
-             * ------------------------------------------------------------ */
-            $ziel = $p['config'] . '.kaputt.' . date('Ymd');
-            if (!is_file($ziel)) { @copy($p['config'], $ziel); @chmod($ziel, 0600); }
-            rk_log_gebremst('cfg_kaputt', 'Die Konfiguration ist unlesbar. Sie liegt als '
-                . basename($ziel) . ' daneben; die Zweitschrift wurde NICHT angefasst.'
-                . ' Bis zur Berichtigung gelten die Vorgabewerte.', 900);
+            rk_log_gebremst('cfg_kaputt', 'Die Konfiguration ist unlesbar, eine brauchbare Zweitschrift gibt es nicht. Sie liegt als '
+                . rk_config_beiseite() . ' daneben. Bis zur Berichtigung gelten die Vorgabewerte.', 900);
         }
         /* Ohne Daten weiter - aber NICHTS zurueckschreiben. */
         $daten = array();
-    } elseif ($lage === 'fehlt' || $daten === array()) {
-        list($zdaten, $zlage) = rk_json_lage($p['sicherung']);
-        if ($zlage === 'ok' && $zdaten !== array()) {
+    } elseif ($lage !== 'ok' || $daten === array()) {
+        if ($zgut) {
             $daten = $zdaten;
             rk_config_lage('zweitschrift');
             if ($heilen) {
@@ -1048,11 +1056,13 @@ function rk_config($heilen = true)
                 /* U9 (Durchgang 01.10.2026): die Heilung sagt es einmal - bis
                  * 0.11.13 stand dafuer keine Zeile im Protokoll, und ein Verlust
                  * der Konfiguration blieb unsichtbar. */
-                if (rk_json_schreiben($p['config'], $zdaten, 0600)) {
-                    rk_log_gebremst('cfg_geheilt', 'Die Konfiguration fehlte oder war leer und wurde aus '
+                $ziel = rk_config_beiseite();
+                if (rk_datei_schreiben($p['config'], (string) @file_get_contents($p['sicherung']), 0600)) {
+                    rk_log_gebremst('cfg_geheilt', 'Die Konfiguration fehlte, war leer oder beschaedigt und wurde aus '
                         . 'der Zweitschrift ' . basename($p['sicherung']) . ' wiederhergestellt '
-                        . '(Aktionstoken erhalten). Nach einem Update ist das der uebliche Weg; sonst '
-                        . 'bitte nachsehen, wer die Datei entfernt hat.', 3600);
+                        . '(Aktionstoken erhalten).' . ($ziel !== '' ? ' Die beschaedigte Datei liegt als ' . $ziel . ' daneben.' : '')
+                        . ' Nach einem Update ist das der uebliche Weg; sonst '
+                        . 'bitte nachsehen, was mit der Datei geschehen ist.', 3600);
                 } else {
                     rk_log_gebremst('cfg_heilung_fehl', 'Die Konfiguration fehlt, und die Zweitschrift '
                         . 'liess sich nicht zurueckschreiben (Rechte am Ordner ' . $p['configdir']
@@ -1478,9 +1488,47 @@ function rk_geheim()
                        rk_json_lesen(rk_paths()['geheim']));
 }
 
+/** geheim.json: 1 lesbar (auch mit geleerten Angaben), 0 fehlt oder leer, -1 beschaedigt. */
+function rk_geheim_lage()
+{
+    $f = rk_paths()['geheim'];
+    clearstatcache(true, $f);
+    $roh = is_file($f) ? trim((string) @file_get_contents($f), " \t\r\n") : '';
+    if (in_array($roh, array('', '{}', '[]'), true)) { return 0; }
+    return is_array(json_decode($roh, true)) ? 1 : -1;
+}
+
+/** Fehlende oder unlesbare Zugangsdaten aus der Zweitschrift holen, die eine Aktualisierung liegen liess (Oberflaeche, Takt). */
+function rk_geheim_heilen()
+{
+    $p = rk_paths();
+    if (!is_file($p['sicherung_geheim']) || rk_nur_lesen() || rk_upgrade_laeuft()) { return; }
+    $lage = rk_geheim_lage();
+    if ($lage === 1 || (is_file($p['geheim']) && !is_readable($p['geheim']))) { return; }
+    $js = (string) @file_get_contents($p['sicherung_geheim']);
+    $z = json_decode($js, true);
+    if (!is_array($z) || !$z) { return; }
+    if (!is_dir($p['configdir'])) { @mkdir($p['configdir'], 0775, true); }
+    $kaputt = $p['geheim'] . '.kaputt';
+    $weg = $lage < 0 && @rename($p['geheim'], $kaputt);
+    if ($weg) { @chmod($kaputt, 0600); }
+    if (rk_datei_schreiben($p['geheim'], $js, 0600)) {
+        rk_log('Die Zugangsdaten wurden aus der Zweitschrift wiederhergestellt'
+            . ($weg ? ', die unlesbare Datei liegt als ' . basename($kaputt) . ' daneben.' : '.'));
+    } elseif ($weg) {
+        @rename($kaputt, $p['geheim']);
+    }
+}
+
+/** Speichern; eine liegengebliebene Zweitschrift ist danach veraltet und kommt weg, sonst kaeme ein geloeschter Zugang zurueck. */
 function rk_geheim_speichern($g)
 {
-    return rk_json_schreiben(rk_paths()['geheim'], $g, 0600);
+    $p = rk_paths();
+    if (!rk_json_schreiben($p['geheim'], $g, 0600)) { return false; }
+    $weg = array($p['sicherung_geheim']);
+    if (implode('', array_map('strval', $g)) === '') { $weg[] = $p['geheim'] . '.kaputt'; }
+    foreach ($weg as $f) { if (is_file($f)) { @unlink($f); } }
+    return true;
 }
 
 /**
@@ -5217,8 +5265,7 @@ function rk_mqtt_zustand()
     };
     return array(
         'gefunden'   => 1,
-        'autostart'  => in_array((string) $hol('Gatewayautostart', 'gatewayautostart'),
-                                 array('1', 'true'), true) ? 1 : 0,
+        'autostart'  => gesund_autostart($hol('Gatewayautostart', 'gatewayautostart')) ? 1 : 0,
         'udpport'    => (int) $hol('Udpinport', 'udpinport'),
         'broker'     => (string) $hol('Brokerhost', 'brokerhost'),
         'brokerport' => (string) $hol('Brokerport', 'brokerport'),
@@ -5544,75 +5591,16 @@ function rk_mqtt_namen()
 
 /* ---------------- Gateway V2: Selbsttest der Haken (Nachtwelle N9, 0.11.22) ---------------- */
 
-/**
- * Die Abos des MQTT-Gateways V2 aus config/system/subscriptions.json (Subscriptions[].Id je Thema, Noncached):
- * array(Thema => Noncached ja/nein), null = nicht lesbar. Form wie MGiSmart 1.1.28 mg_v2_abos(), Govee 0.9.30
- * gv_mqtt_v2_haken_lage() und ACTiKamera 1.9.34 (Nachtwelle N4); die Datei liest rk_v2_haken_lage(). Rein.
- */
+/** Die angehakten Themen des MQTT-Gateways V2 (gesund.php): Thema => Noncached, null = nicht lesbar. */
 function rk_v2_abos($daten)
 {
-    if (!is_array($daten)) {
-        return null;
-    }
-    $liste = array();
-    foreach (array('Subscriptions', 'subscriptions') as $s) {
-        if (isset($daten[$s]) && is_array($daten[$s])) {
-            $liste = $daten[$s];
-            break;
-        }
-    }
-    $abo = array();
-    foreach ($liste as $e) {
-        if (!is_array($e)) {
-            continue;
-        }
-        $id = '';
-        foreach (array('Id', 'id', 'Topic', 'topic') as $k) {
-            if (isset($e[$k]) && is_string($e[$k])) {
-                $id = trim($e[$k]);
-                break;
-            }
-        }
-        if ($id === '') {
-            continue;
-        }
-        $nc = false;
-        foreach (array('Noncached', 'noncached') as $k) {
-            if (isset($e[$k]) && is_scalar($e[$k])) {
-                $nc = ($e[$k] === true || in_array(strtolower(trim((string) $e[$k])), array('1', 'true', 'yes', 'on'), true));
-                break;
-            }
-        }
-        $abo[$id] = !empty($abo[$id]) || $nc;
-    }
-    return $abo;
+    return gesund_abos($daten);
 }
 
-/**
- * Soll gegen Ist, rein (liest nichts): array(1|0, fehlt[], noncached_fehlt[], noncached_zu_viel[], angehakt, soll).
- * Soll je Zeile array('thema' => volles Thema, 'name' => Gateway-Name, 'noncached' => bool). Noncached wird in
- * beide Richtungen verglichen: fehlt es, reicht das Gateway einen gleichen Wert nach einem Neustart des Miniservers
- * nicht weiter; steht es zu viel, geht jeder Wert erneut an den Miniserver.
- */
+/** Soll gegen Ist (gesund.php): array(1|0, fehlt, noncached_fehlt, noncached_zu_viel, angehakt, soll). */
 function rk_v2_haken_abgleich(array $soll, array $abo)
 {
-    $fehlt = array();
-    $nc_fehlt = array();
-    $nc_zuviel = array();
-    $da = 0;
-    foreach ($soll as $e) {
-        if (!array_key_exists($e['thema'], $abo)) {
-            $fehlt[] = $e['name'];
-            continue;
-        }
-        $da++;
-        if ($e['noncached'] && !$abo[$e['thema']]) {
-            $nc_fehlt[] = $e['name'];
-        } elseif (!$e['noncached'] && $abo[$e['thema']]) {
-            $nc_zuviel[] = $e['name'];
-        }
-    }
-    return array(($fehlt || $nc_fehlt || $nc_zuviel) ? 0 : 1, $fehlt, $nc_fehlt, $nc_zuviel, $da, count($soll));
+    return gesund_haken_abgleich($soll, $abo);
 }
 
 /**
@@ -5677,6 +5665,59 @@ function rk_v2_haken_lage()
         $txt .= ' ' . sprintf(rk_t('PRUEFTEXT.V2_NC_ZUVIEL'), implode(', ', $nc_zuviel));
     }
     return array($ok, $txt);
+}
+
+/** Die Fakten fuer den Healthcheck (gesund.php); schreibt nichts, solange rk_nur_lesen() gilt. */
+function rk_gesund_lage()
+{
+    $cfg = rk_config(false);
+    $raeume = rk_raeume();
+    $stand = rk_stand();
+    $jetzt = time();
+    $seit = function ($ts) use ($jetzt) { return (int) $ts > 0 ? max(0, $jetzt - (int) $ts) : -1; };
+    $alter = $seit(isset($stand['ts']) ? $stand['ts'] : 0);
+    $b = array($raeume ? null : gesund_b_einrichten(rk_t('ALLG.RAEUME')));
+    if ($raeume) {
+        $fehlt = array();
+        if ($cfg['aussen_art'] === 'meteo') {
+            foreach (array('breite' => 'EINST.BREITE', 'laenge' => 'EINST.LAENGE') as $k => $t) {
+                if ($cfg[$k] === '') { $fehlt[] = rk_t($t); }
+            }
+        } elseif ($cfg['aussen_art'] === 'eigen' && trim((string) $cfg['aussen_quelle']) === '') {
+            $fehlt[] = rk_t('EINST.AUSSEN_QUELLE');
+        }
+        $aussen_da = !$fehlt;
+        foreach ($raeume as $r) {
+            if ($r['quelle_art'] !== 'haus' && trim($r['quelle']) === '' && trim((string) $cfg['quelle']) === '') {
+                $fehlt[] = rk_t('EINST.QUELLE');
+            }
+        }
+        $b[] = gesund_b_fehlt($fehlt);
+        $frist = max(900, 3 * (int) $cfg['takt']);
+        $lauf = gesund_b_alter('LAUF', $seit(isset($stand['lauf_ts']) ? $stand['lauf_ts'] : 0), $frist);
+        $werte = $lauf !== null ? $lauf : gesund_b_alter('WERTE', $alter, max(3600, 2 * $frist), $frist);
+        $b[] = $werte;
+        if ($werte === null) {
+            $stumm = array();
+            $noch = array();
+            foreach ($raeume as $nr => $r) {
+                if (!isset($stand['raeume'][$nr]) || !is_array($stand['raeume'][$nr])) { continue; }
+                $e = $stand['raeume'][$nr];
+                $x = gesund_b_alter('WERTE', $seit(isset($e['letzt_ts']) ? $e['letzt_ts'] : 0), $frist);
+                if ($x === null) { continue; }
+                if ($x[0] === 6) { $noch[] = $r['name']; } else { $stumm[] = $r['name']; }
+            }
+            $b[] = gesund_b_stumm($stumm);
+            $b[] = $noch ? array(6, gesund_t('STUMM', gesund_aufzaehlung($noch))) : null;
+        }
+        if ($lauf === null && $aussen_da && empty($stand['aussen'])) {
+            /* Bei der eigenen Station ist nur der letzte Versuch bekannt. */
+            $b[] = array($cfg['aussen_art'] === 'eigen' ? 6 : 4, rk_t('GESUND.AUSSEN'));
+        }
+    }
+    $mqtt = !empty($cfg['mqtt_ein']);
+    return array('bereit' => (bool) $raeume, 'befunde' => $b, 'gut' => gesund_gut('WERTE', $alter),
+        'mqtt' => $mqtt ? 'udp' : '', 'haken' => $mqtt && $raeume ? rk_v2_haken_soll() : null);
 }
 
 /**

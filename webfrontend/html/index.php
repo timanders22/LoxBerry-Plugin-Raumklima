@@ -41,6 +41,7 @@ error_reporting(E_ALL & ~E_DEPRECATED & ~E_NOTICE);
 @ini_set('display_errors', '0');
 
 require_once __DIR__ . '/rk_lib.php';
+rk_nur_lesen(true);
 
 /* C10 (Durchgang 01.10.2026, Regeln/03): jeder Ausgang dieses Endpunkts
  * schreibt eine Protokollzeile mit der Adresse des Anrufers - Erfolg,
