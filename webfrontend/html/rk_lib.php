@@ -4810,19 +4810,12 @@ function rk_ansage_warte($fn)
 {
     $d = rk_paths()['datadir'];
     if (!is_dir($d)) { @mkdir($d, 0775, true); }
-    $f = $d . '/ansage_warte.json';
-    $h = @fopen($f, 'c+');
-    if ($h === false) { return null; }
-    if (!flock($h, LOCK_EX)) { fclose($h); return null; }
+    $h = meld_auf($d . '/ansage_warte.json');
+    if ($h === null) { return null; }
     $alt = json_decode((string) stream_get_contents($h), true);
     list($neu, $erg) = call_user_func($fn, is_array($alt) ? $alt : array());
-    rewind($h);
-    ftruncate($h, 0);
-    fwrite($h, (string) json_encode($neu));
-    fflush($h);
-    flock($h, LOCK_UN);
+    meld_fuellen($h, $neu);
     fclose($h);
-    @chmod($f, 0600);
     return $erg;
 }
 
@@ -4927,11 +4920,11 @@ function rk_ansage_direkt($text, array $e = array(), $tts = null)
  * Der Sender: eigene Sperre, nimmt die Warteliste und spricht nach den Regeln. "aus" und "kein Ziel eingerichtet" hinterlassen keine Zeile;
  * ein gescheitertes Ziel genau eine je Aenderung (ab Werk EIN darf kein Protokoll vollaufen). Text und Token stehen nie im Protokoll.
  */
-function rk_ansage_senden($jetzt = null)
+function rk_ansage_senden($jetzt = null, $noch = 20)
 {
     $d = rk_paths()['datadir'];
     if (!is_dir($d)) { @mkdir($d, 0775, true); }
-    $fh = @fopen($d . '/ansage_senden.lock', 'c');
+    $fh = @fopen(meld_ort($d . '/ansage_senden.lock'), 'c');
     if ($fh === false || !flock($fh, LOCK_EX | LOCK_NB)) { return 'laeuft'; }
     $erg = 'nichts';
     $l = rk_ansage_warte(function ($alt) { return array(array(), $alt); });
@@ -4940,6 +4933,7 @@ function rk_ansage_senden($jetzt = null)
     foreach (is_array($l) ? $l : array() as $e) {
         if (is_array($e) && isset($e['zeit']) && $jetzt - (int) $e['zeit'] <= RK_ANSAGE_HOECHSTALTER) { $frisch[] = $e; }
     }
+    $frisch = meld_ueberholt($frisch);
     if ($frisch) {
         $conf = rk_config();
         rk_ansage_token_pflegen($conf);
@@ -4953,12 +4947,14 @@ function rk_ansage_senden($jetzt = null)
             $lage = $a['r']['stand'] === 1 ? 'gesprochen' : ansage_kurz($a['r']);
             if ($a['r']['stand'] === 1 || (string) @file_get_contents($merk) !== $lage) { rk_log('Ansage: ' . ansage_regel_kurz($a)); }
             @file_put_contents($merk, $lage);
-        } elseif ($a['regel'] !== 'AUS' && $a['regel'] !== 'KEIN_ZIEL') {
+        } elseif (!in_array($a['regel'], array('AUS', 'KEIN_ZIEL', 'KEIN_TEXT'), true)) {     // KEIN_TEXT: alles war nur fuer SignalBot
             rk_log('Ansage entfaellt: ' . ansage_regel_kurz($a));
         }
     }
     flock($fh, LOCK_UN);
     fclose($fh);
+    // was waehrend des Sendens dazukam, traf auf die Sperre
+    if ($noch > 0 && rk_ansage_warte(function ($alt) { return array($alt, count($alt)); })) { rk_ansage_senden($jetzt, $noch - 1); }
     return $erg;
 }
 
@@ -5079,14 +5075,27 @@ function rk_ansage_unbeheizt_text(array $liste)
     return implode(', ', $t);
 }
 
+/** Der Schluessel einer Lage, deren Merker noch keinen traegt: alle Raeume, die zur selben Zeit angesagt wurden. */
+function rk_ansage_schluessel($anlass, array $raeume, array $v)
+{
+    $t = isset($v['gesprochen']) ? $v['gesprochen'] : 0;
+    return $anlass . '|' . implode(',', array_keys(array_filter($raeume, function ($x) use ($t) { return isset($x['gesprochen']) && $x['gesprochen'] === $t; })));
+}
+
+/** Woran ein Raum wiedererkannt wird, wenn er auf einen anderen Platz kommt: seine Messwertquelle. */
+function rk_ansage_quelle(array $r)
+{
+    $haus = isset($r['quelle_art']) && $r['quelle_art'] === 'haus';
+    return substr(md5(implode('|', $haus ? array('haus', $r['haus_name']) : array($r['quelle'], $r['pfad_t'], $r['pfad_rf']))), 0, 8);
+}
+
 /**
  * Die Ansagen dieses Laufs - aus dem Cron-Skript, nach rk_abrufen().
  *
- * Wiederholsperre je Anlass und Raum: gemerkt werden Zustand, Beginn und
- * Zeitpunkt der letzten Ansage (ansage_zustand.json, 0600, ohne Text und ohne
- * Namen). Gesprochen wird nur, wenn der neue Zustand geschrieben ist - laesst
- * er sich nicht schreiben, schweigt die Ansage, statt in jedem Lauf zu
- * sprechen. Mehrere Raeume mit demselben Eintritt kommen in EINEN Satz.
+ * Wiederholsperre je Anlass und Raum: gemerkt werden Zustand, Beginn,
+ * Zeitpunkt der letzten Ansage, die Quelle des Raums und der Schluessel, unter dem sie gelegt wurde
+ * (ansage_zustand.json, 0600, ohne Text und ohne Namen).
+ * Mehrere Raeume mit demselben Eintritt kommen in EINEN Satz.
  * Ist die Ausgabe aus, wird nichts gemerkt (und ein alter Zustand entfernt):
  * wer sie einschaltet, hoert einen anhaltenden Zustand einmal. Dasselbe gilt
  * je Anlass fuer seinen Haken. Ins Protokoll kommt nur die Kurzform des
@@ -5099,23 +5108,25 @@ function rk_ansage_lauf($stand)
     if ($p['home'] === '') { return 0; }
     $datei = $p['datadir'] . '/ansage_zustand.json';
     if (!rk_ansage_an() && !rk_meld_aktiv()) {     // 0.11.45: auch fuer die Meldung an SignalBot
-        if (is_file($datei)) { @unlink($datei); }
+        meld_merker_schreiben($datei, '');
         return 0;
     }
     if (!is_dir($p['datadir'])) { return 0; }
     /* Zwei gleichzeitige Laeufe duerfen nicht beide denselben Eintritt sehen. */
-    $sperre = @fopen($p['datadir'] . '/.ansage.lock', 'c');
+    $sperre = @fopen(meld_ort($p['datadir'] . '/.ansage.lock'), 'c');
     if ($sperre === false) { return 0; }
     if (!flock($sperre, LOCK_EX | LOCK_NB)) { fclose($sperre); return 0; }
     $cfg = rk_config();
-    $alt = rk_json_lesen($datei);
+    $gemerkt = meld_merker_lesen($datei);
+    $alt = json_decode($gemerkt, true);
     $raeume = rk_raeume();
     $werte = (is_array($stand) && isset($stand['raeume']) && is_array($stand['raeume'])) ? $stand['raeume'] : array();
     $jetzt = time();
     $neu = array();
-    $sprechen = array();
+    $lagen = array();     // Schluessel => array(Anlass, 2 tritt ein | 1 haelt an | null ohne Aussage, Raumnamen)
     foreach (rk_ansage_anlaesse() as $anlass => $haken) {
-        if (!rk_meld_will($anlass, $cfg)) { continue; }     // 0.11.45: Ansage oder Meldung an SignalBot (der Raum-Haken gilt fuer beide)
+        $will = rk_meld_will($anlass, $cfg);     // 0.11.45: Ansage oder Meldung an SignalBot (der Raum-Haken gilt fuer beide)
+        if (!$will && empty($alt[$anlass])) { continue; }
         $neu[$anlass] = array();
         $namen = array();
         $nummern = array();
@@ -5124,40 +5135,66 @@ function rk_ansage_lauf($stand)
              * den Haken setzt, hoert einen anhaltenden Zustand einmal (wie beim Einschalten der Ausgabe). */
             if (empty($r['ansage'])) { continue; }
             $v = (isset($alt[$anlass][$nr]) && is_array($alt[$anlass][$nr])) ? $alt[$anlass][$nr] : array();
+            $q = rk_ansage_quelle($r);
+            if (!$v || (isset($v['q']) && $v['q'] !== $q)) {     // hier steht jetzt ein anderer Raum; was gemeldet ist, geht mit der Quelle an den neuen Platz
+                $v = array();
+                foreach (isset($alt[$anlass]) ? (array) $alt[$anlass] : array() as $x) { if (isset($x['q']) && $x['q'] === $q) { $v = $x; } }
+            }
             $war = !empty($v['an']);
+            if ($war && !isset($v['k'])) { $v['k'] = rk_ansage_schluessel($anlass, $alt[$anlass], $v); }
+            /* Schon angesagt, aber gerade hoert niemand (Tablet zu): bleibt gemerkt, sonst spraeche dieselbe Lage beim naechsten Oeffnen neu. */
+            if (!$will && !($war && rk_ansage_anlass_sprache($anlass, $cfg) && ansage_gesprochen($v['k'], isset($v['seit']) ? $v['seit'] : 0, rk_tts($cfg), rk_ansage_k()))) { continue; }
             $e = array('an' => $war ? 1 : 0,
                        'seit' => isset($v['seit']) ? (int) $v['seit'] : 0,
                        'gesprochen' => isset($v['gesprochen']) ? (int) $v['gesprochen'] : 0);
             $z = rk_ansage_zustand_raum($anlass, isset($werte[$nr]) ? $werte[$nr] : null);
+            $e['q'] = $q;
             if ($z === 1 && !$war) {
-                $e = array('an' => 1, 'seit' => $jetzt, 'gesprochen' => $jetzt);
+                $e = array('an' => 1, 'seit' => $jetzt, 'gesprochen' => $jetzt, 'q' => $q);
                 $namen[] = (string) $r['name'];
                 $nummern[] = (int) $nr;
             } elseif ($z === 0 && $war) {
                 $e['an'] = 0;
                 $e['seit'] = $jetzt;
+            } elseif ($war) {
+                $k = $e['k'] = (string) $v['k'];
+                if (!isset($lagen[$k])) { $lagen[$k] = array($anlass, null, array()); }
+                if ($z === 1) { $lagen[$k][1] = 1; $lagen[$k][2][] = (string) $r['name']; }
             }
             $neu[$anlass][(string) $nr] = $e;
         }
-        if ($namen) { $sprechen[$anlass] = array($namen, $nummern); }
+        if (!$neu[$anlass]) { unset($neu[$anlass]); }
+        if ($namen) {
+            $k = $anlass . '|' . implode(',', $nummern);
+            while (isset($lagen[$k])) { $k .= '+'; }     // gehoert noch einem Raum, der umgezogen ist
+            foreach ($nummern as $nr) { $neu[$anlass][(string) $nr]['k'] = $k; }
+            $lagen[$k] = array($anlass, 2, $namen);
+        }
     }
-    if (json_encode($neu) !== json_encode($alt) && !rk_json_schreiben($datei, $neu, 0600)) {
+    foreach (is_array($alt) ? $alt : array() as $anlass => $x) {
+        foreach (is_array($x) ? $x : array() as $v) {
+            if (!empty($v['an']) && isset($v['k']) && !isset($lagen[$v['k']])) { $lagen[$v['k']] = array($anlass, 0, array()); }
+        }
+    }
+    $text = (string) json_encode($neu);
+    if ($text !== $gemerkt && meld_merker_schreiben($datei, $text, 0600) === '') {
         rk_log_gebremst('ansage_zustand', 'Sprachausgabe: der Zustand liess sich nicht schreiben ('
             . basename($datei) . ') - ohne ihn wird nicht angesagt.', 3600);
-        $sprechen = array();
+        $lagen = array();
     }
-    /* 0.11.23: Nachtruhe, Sperre und Schalter stehen im Stamm; der Eintritt ist oben gemerkt, nachgeholt wird nicht. Gesprochen wird in einem eigenen Vorgang. */
-    $n = 0;
+    /* 0.11.23: Nachtruhe, Sperre und Schalter stehen im Stamm; was in die Nachtruhe faellt, wird nicht nachgeholt. Gesprochen wird in einem eigenen Vorgang. */
     rk_ansage_token_pflegen($cfg);
     $legen = array();
-    foreach ($sprechen as $anlass => $x) {
-        $legen[] = array('schluessel' => $anlass . '|' . implode(',', $x[1]), 'text' => rk_ansage_satz($anlass, $x[0]));
-        $n++;
+    foreach ($lagen as $k => $x) {
+        if ($x[1] === null) { continue; }
+        $weg = rk_meld_nachholen($k, $x[1], $jetzt);
+        if ($x[1] !== 2 && $weg === '') { continue; }
+        $legen[] = array('schluessel' => (string) $k, 'text' => rk_ansage_satz($x[0], $x[2])) + ($weg !== '' ? array('weg' => $weg) : array());
     }
     rk_ansage_legen($legen, $jetzt);
     flock($sperre, LOCK_UN);
     fclose($sperre);
-    return $n;
+    return count($legen);
 }
 
 /**
@@ -8381,13 +8418,26 @@ function rk_meld_aktiv($cfg = null)
 function rk_meld_will($a, $cfg = null)
 {
     if ($cfg === null) { $cfg = rk_config(); }
-    return rk_ansage_anlass_sprache($a, $cfg) || meld_anlass_an(rk_meld_block($cfg), (string) $a);
+    return (rk_ansage_anlass_sprache($a, $cfg) && ansage_hoerbar(rk_tts($cfg), rk_ansage_regeln($cfg), rk_ansage_k())) || meld_anlass_an(rk_meld_block($cfg), (string) $a);
 }
 
 /** Der Kontext des Moduls: Datenordner (data/plugins/<ordner>, daraus der Absender) und Texte - wie bei der Ansage. */
 function rk_meld_k()
 {
     return rk_ansage_k();
+}
+
+/** Fiel eine Stoerung in die Sperre und haelt sie an: die Wege, auf denen sie jetzt noch einmal zu legen ist (meld_nachholen()). */
+function rk_meld_nachholen($s, $stand, $jetzt)
+{
+    if (!function_exists('meld_nachholen')) { return ''; }
+    $d = rk_paths()['datadir'];
+    return meld_nachholen($s, $stand, $jetzt, $d, function () use ($d, $s) {
+        $c = rk_config();
+        $a = strtok($s, '|');
+        return array('block' => rk_meld_block($c), 'm' => rk_meld_block($c)['sperre_min'], 'a' => rk_ansage_regeln($c)['sperre_min'], 'ordner' => $d,
+            'ansage' => rk_ansage_anlass_sprache($a, $c) && ansage_hoerbar(rk_tts($c), rk_ansage_regeln($c), rk_ansage_k()));
+    });
 }
 
 /** Fuer die Ansage nur Eintraege, deren Ansage-Haken gesetzt ist; ein Eintrag ohne bekannten Anlass bleibt wie bisher. */
